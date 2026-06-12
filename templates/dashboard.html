@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TaskManager — Dashboard</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/style.css' %}" />
+</head>
+<body>
+
+<nav>
+    <a class="brand" href="/dashboard/">TaskManager</a>
+    <div class="nav-links">
+        <span id="nav-user" style="color:#aaa; font-size:13px; margin-right:10px;"></span>
+        <a href="/docs/">API Docs</a>
+        <a href="#" onclick="logout()" style="color:#e88;">Logout</a>
+    </div>
+</nav>
+
+<div class="container">
+
+    <div id="page-alert" class="alert"></div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+        <div>
+            <h1 style="font-size:22px;">My Tasks</h1>
+            <p class="user-info" id="user-info-line"></p>
+        </div>
+        <button onclick="openModal('create')">+ New Task</button>
+    </div>
+
+    <div class="card" style="padding:16px;">
+        <div class="row">
+            <div>
+                <label>Filter by Status</label>
+                <select id="filter-status" onchange="getTasks()">
+                    <option value="">All</option>
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="done">Done</option>
+                </select>
+            </div>
+            <div>
+                <label>Filter by Priority</label>
+                <select id="filter-priority" onchange="getTasks()">
+                    <option value="">All</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                </select>
+            </div>
+            <div style="display:flex; align-items:flex-end;">
+                <button onclick="clearFilters()">Clear Filters</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div id="task-count" style="font-size:13px; color:#888; margin-bottom:12px;"></div>
+        <div id="task-table-wrap">
+            <p style="color:#888;">Loading tasks…</p>
+        </div>
+    </div>
+
+</div>
+
+<div class="modal-overlay" id="task-modal">
+    <div class="modal">
+        <h3 id="modal-title">New Task</h3>
+
+        <div id="modal-alert" class="alert"></div>
+
+        <input type="hidden" id="modal-task-id" />
+
+        <label for="m-title">Title *</label>
+        <input type="text" id="m-title" />
+
+        <label for="m-description">Description</label>
+        <textarea id="m-description"></textarea>
+
+        <div class="row">
+            <div>
+                <label for="m-status">Status</label>
+                <select id="m-status">
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="done">Done</option>
+                </select>
+            </div>
+            <div>
+                <label for="m-priority">Priority</label>
+                <select id="m-priority">
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                </select>
+            </div>
+        </div>
+
+        <label for="m-due-date">Due Date</label>
+        <input type="date" id="m-due-date" />
+
+        <div class="modal-footer">
+            <button class="btn-secondary" onclick="closeModal()">Cancel</button>
+            <button id="modal-save-btn" onclick="saveTask()">Save Task</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="delete-modal">
+    <div class="modal" style="max-width:380px;">
+        <h3>Delete Task</h3>
+        <p style="margin: 16px 0; font-size:14px; color:#555;">
+            Are you sure you want to delete <strong id="delete-task-title"></strong>?
+            This cannot be undone.
+        </p>
+        <div class="modal-footer">
+            <button class="btn-secondary" onclick="closeDeleteModal()">Cancel</button>
+            <button class="btn-danger" onclick="confirmDelete()">Yes, Delete</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API   = '/api/v1';
+    let   currentDeleteId = null;
+
+    // get token, redirect if not logged in
+    const token = localStorage.getItem('access_token');
+    if (!token) { window.location.href = '/'; }
+
+    const user = JSON.parse(localStorage.getItem('user') || '{}');
+
+    function getHeaders() {
+        return {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+        };
+    }
+
+    function showMsg(id, type, msg) {
+        const el = document.getElementById(id);
+        el.className = `alert ${type}`;
+        el.textContent = msg;
+        el.style.display = 'block';
+    }
+
+    function hideMsg(id) {
+        document.getElementById(id).style.display = 'none';
+    }
+
+    function statusBadge(s) {
+        const labels = { todo: 'To Do', in_progress: 'In Progress', done: 'Done' };
+        return `<span class="badge badge-${s}">${labels[s] || s}</span>`;
+    }
+
+    function priorityBadge(p) {
+        return `<span class="badge badge-${p}">${p.charAt(0).toUpperCase() + p.slice(1)}</span>`;
+    }
+
+    function formatDate(d) {
+        if (!d) return '—';
+        const [y, m, day] = d.split('-');
+        return `${day}/${m}/${y}`;
+    }
+
+    async function getTasks() {
+        hideMsg('page-alert');
+
+        const status   = document.getElementById('filter-status').value;
+        const priority = document.getElementById('filter-priority').value;
+
+        let url = `${API}/tasks/`;
+        const params = [];
+        if (status)   params.push(`status=${status}`);
+        if (priority) params.push(`priority=${priority}`);
+        if (params.length) url += '?' + params.join('&');
+
+        try {
+            const res  = await fetch(url, { headers: getHeaders() });
+
+            // token expired
+            if (res.status === 401) {
+                localStorage.clear();
+                window.location.href = '/';
+                return;
+            }
+
+            const data = await res.json();
+
+            if (!res.ok) {
+                showMsg('page-alert', 'error', 'Failed to load tasks.');
+                return;
+            }
+
+            showTasks(data.results, data.count);
+
+        } catch (err) {
+            showMsg('page-alert', 'error', 'Network error. Is the server running?');
+        }
+    }
+
+    function showTasks(tasks, count) {
+        document.getElementById('task-count').textContent = `${count} task(s) found`;
+
+        if (!tasks.length) {
+            document.getElementById('task-table-wrap').innerHTML =
+                '<p style="color:#888; font-size:14px;">No tasks yet. Click "+ New Task" to create one.</p>';
+            return;
+        }
+
+        let rows = tasks.map(t => `
+            <tr>
+                <td>${t.title}</td>
+                <td>${statusBadge(t.status)}</td>
+                <td>${priorityBadge(t.priority)}</td>
+                <td>${formatDate(t.due_date)}</td>
+                <td style="font-size:12px; color:#888;">${t.owner_email}</td>
+                <td>
+                    <button class="btn-sm" onclick="openModal('edit', ${t.id})">Edit</button>
+                    <button class="btn-sm btn-danger" onclick="openDeleteModal(${t.id}, '${t.title.replace(/'/g, "\\'")}')">Del</button>
+                </td>
+            </tr>
+        `).join('');
+
+        document.getElementById('task-table-wrap').innerHTML = `
+            <table>
+                <thead>
+                    <tr>
+                        <th>Title</th>
+                        <th>Status</th>
+                        <th>Priority</th>
+                        <th>Due</th>
+                        <th>Owner</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function openModal(mode, taskId = null) {
+        hideMsg('modal-alert');
+        document.getElementById('modal-task-id').value = '';
+
+        if (mode === 'create') {
+            document.getElementById('modal-title').textContent = 'New Task';
+            document.getElementById('modal-save-btn').textContent = 'Create Task';
+            document.getElementById('m-title').value       = '';
+            document.getElementById('m-description').value = '';
+            document.getElementById('m-status').value      = 'todo';
+            document.getElementById('m-priority').value    = 'medium';
+            document.getElementById('m-due-date').value    = '';
+
+        } else {
+            document.getElementById('modal-title').textContent = 'Edit Task';
+            document.getElementById('modal-save-btn').textContent = 'Update Task';
+            fillModal(taskId);
+        }
+
+        document.getElementById('task-modal').classList.add('open');
+    }
+
+    async function fillModal(taskId) {
+        try {
+            const res  = await fetch(`${API}/tasks/${taskId}/`, { headers: getHeaders() });
+            const task = await res.json();
+
+            document.getElementById('modal-task-id').value    = task.id;
+            document.getElementById('m-title').value          = task.title;
+            document.getElementById('m-description').value    = task.description;
+            document.getElementById('m-status').value         = task.status;
+            document.getElementById('m-priority').value       = task.priority;
+            document.getElementById('m-due-date').value       = task.due_date || '';
+
+        } catch (err) {
+            showMsg('modal-alert', 'error', 'Could not load task data.');
+        }
+    }
+
+    function closeModal() {
+        document.getElementById('task-modal').classList.remove('open');
+    }
+
+    async function saveTask() {
+        hideMsg('modal-alert');
+
+        const taskId = document.getElementById('modal-task-id').value;
+        const isEdit = !!taskId;
+
+        const payload = {
+            title:       document.getElementById('m-title').value.trim(),
+            description: document.getElementById('m-description').value.trim(),
+            status:      document.getElementById('m-status').value,
+            priority:    document.getElementById('m-priority').value,
+            due_date:    document.getElementById('m-due-date').value || null,
+        };
+
+        if (!payload.title) {
+            showMsg('modal-alert', 'error', 'Title is required.');
+            return;
+        }
+
+        const url    = isEdit ? `${API}/tasks/${taskId}/` : `${API}/tasks/`;
+        const method = isEdit ? 'PUT' : 'POST';
+
+        try {
+            const res  = await fetch(url, {
+                method,
+                headers: getHeaders(),
+                body: JSON.stringify(payload),
+            });
+
+            const data = await res.json();
+
+            if (!res.ok) {
+                const msg = typeof data.detail === 'string' ? data.detail : 'Save failed.';
+                showMsg('modal-alert', 'error', msg);
+                return;
+            }
+
+            closeModal();
+            showMsg('page-alert', 'success', isEdit ? 'Task updated.' : 'Task created!');
+            getTasks();
+
+        } catch (err) {
+            showMsg('modal-alert', 'error', 'Network error.');
+        }
+    }
+
+    function openDeleteModal(taskId, title) {
+        currentDeleteId = taskId;
+        document.getElementById('delete-task-title').textContent = `"${title}"`;
+        document.getElementById('delete-modal').classList.add('open');
+    }
+
+    function closeDeleteModal() {
+        currentDeleteId = null;
+        document.getElementById('delete-modal').classList.remove('open');
+    }
+
+    async function confirmDelete() {
+        if (!currentDeleteId) return;
+
+        try {
+            const res = await fetch(`${API}/tasks/${currentDeleteId}/`, {
+                method: 'DELETE',
+                headers: getHeaders(),
+            });
+
+            if (res.status === 204) {
+                closeDeleteModal();
+                showMsg('page-alert', 'success', 'Task deleted.');
+                getTasks();
+            } else {
+                showMsg('page-alert', 'error', 'Delete failed.');
+                closeDeleteModal();
+            }
+
+        } catch (err) {
+            showMsg('page-alert', 'error', 'Network error.');
+            closeDeleteModal();
+        }
+    }
+
+    function clearFilters() {
+        document.getElementById('filter-status').value   = '';
+        document.getElementById('filter-priority').value = '';
+        getTasks();
+    }
+
+    function logout() {
+        localStorage.clear();
+        window.location.href = '/';
+    }
+
+    // close modal on outside click
+    document.getElementById('task-modal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal();
+    });
+
+    document.getElementById('delete-modal').addEventListener('click', function(e) {
+        if (e.target === this) closeDeleteModal();
+    });
+
+    // show user info
+    document.getElementById('nav-user').textContent = user.email || '';
+    document.getElementById('user-info-line').textContent =
+        `Logged in as ${user.username} (${user.role})`;
+
+    getTasks();
+</script>
+
+</body>
+</html>

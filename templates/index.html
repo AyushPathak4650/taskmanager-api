@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TaskManager — Login</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/style.css' %}" />
+</head>
+<body>
+
+<nav>
+    <a class="brand" href="/">TaskManager</a>
+    <div class="nav-links">
+        <a href="/docs/">API Docs</a>
+    </div>
+</nav>
+
+<div class="container" style="max-width: 460px;">
+
+    <!-- Tab switcher -->
+    <div class="tabs" style="margin-top: 30px;">
+        <button class="tab-btn active" onclick="showTab('login')">Login</button>
+        <button class="tab-btn"        onclick="showTab('register')">Register</button>
+    </div>
+
+    <div id="tab-login" class="card">
+        <h2>Sign In</h2>
+
+        <div id="login-alert" class="alert"></div>
+
+        <label for="login-email">Email</label>
+        <input type="email" id="login-email" />
+
+        <label for="login-password">Password</label>
+        <input type="password" id="login-password" placeholder="••••••••" />
+
+        <button onclick="login()">Login</button>
+
+        <p style="margin-top: 14px; font-size: 13px; color: #888;">
+            Don't have an account?
+            <a href="#" onclick="showTab('register')">Create one</a>
+        </p>
+    </div>
+
+    <div id="tab-register" class="card" style="display:none;">
+        <h2>Create Account</h2>
+
+        <div id="register-alert" class="alert"></div>
+
+        <label for="reg-username">Username</label>
+        <input type="text" id="reg-username" />
+
+        <label for="reg-email">Email</label>
+        <input type="email" id="reg-email" />
+
+        <label for="reg-password">Password</label>
+        <input type="password" id="reg-password" placeholder="••••••••" />
+
+        <label for="reg-password2">Confirm Password</label>
+        <input type="password" id="reg-password2" placeholder="••••••••" />
+
+        <label for="reg-role">Role</label>
+        <select id="reg-role">
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+        </select>
+
+        <button onclick="register()">Create Account</button>
+
+        <p style="margin-top: 14px; font-size: 13px; color: #888;">
+            Already have an account?
+            <a href="#" onclick="showTab('login')">Sign in</a>
+        </p>
+    </div>
+
+</div>
+
+<script>
+    const API = '/api/v1';
+
+    function showMsg(id, type, message) {
+        const el = document.getElementById(id);
+        el.className = `alert ${type}`;
+        el.textContent = message;
+        el.style.display = 'block';
+    }
+
+    function hideMsg(id) {
+        const el = document.getElementById(id);
+        el.style.display = 'none';
+    }
+
+    function showTab(name) {
+        document.getElementById('tab-login').style.display    = name === 'login'    ? '' : 'none';
+        document.getElementById('tab-register').style.display = name === 'register' ? '' : 'none';
+
+        document.querySelectorAll('.tab-btn').forEach((btn, i) => {
+            btn.classList.toggle('active', (i === 0 && name === 'login') || (i === 1 && name === 'register'));
+        });
+    }
+
+    async function login() {
+        hideMsg('login-alert');
+
+        const email    = document.getElementById('login-email').value.trim();
+        const password = document.getElementById('login-password').value;
+
+        if (!email || !password) {
+            showMsg('login-alert', 'error', 'Please fill in both fields.');
+            return;
+        }
+
+        try {
+            const res = await fetch(`${API}/auth/login/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password }),
+            });
+
+            const data = await res.json();
+
+            if (!res.ok) {
+                const msg = data.detail?.detail || data.detail || 'Login failed.';
+                showMsg('login-alert', 'error', msg);
+                return;
+            }
+
+            // save token and go to dashboard
+            localStorage.setItem('access_token',  data.tokens.access);
+            localStorage.setItem('refresh_token', data.tokens.refresh);
+            localStorage.setItem('user',          JSON.stringify(data.user));
+
+            showMsg('login-alert', 'success', 'Login successful! Redirecting…');
+            setTimeout(() => { window.location.href = '/dashboard/'; }, 600);
+
+        } catch (err) {
+            showMsg('login-alert', 'error', 'Network error. Is the server running?');
+        }
+    }
+
+    async function register() {
+        hideMsg('register-alert');
+
+        const payload = {
+            username:  document.getElementById('reg-username').value.trim(),
+            email:     document.getElementById('reg-email').value.trim(),
+            password:  document.getElementById('reg-password').value,
+            password2: document.getElementById('reg-password2').value,
+            role:      document.getElementById('reg-role').value,
+        };
+
+        if (!payload.username || !payload.email || !payload.password) {
+            showMsg('register-alert', 'error', 'Please fill in all required fields.');
+            return;
+        }
+
+        try {
+            const res = await fetch(`${API}/auth/register/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+
+            const data = await res.json();
+
+            if (!res.ok) {
+                let msg = 'Registration failed.';
+                if (typeof data.detail === 'string') {
+                    msg = data.detail;
+                } else if (typeof data.detail === 'object') {
+                    msg = Object.entries(data.detail)
+                        .map(([field, errors]) => `${field}: ${errors.join(' ')}`)
+                        .join(' | ');
+                }
+                showMsg('register-alert', 'error', msg);
+                return;
+            }
+
+            localStorage.setItem('access_token',  data.tokens.access);
+            localStorage.setItem('refresh_token', data.tokens.refresh);
+            localStorage.setItem('user',          JSON.stringify(data.user));
+
+            showMsg('register-alert', 'success', 'Account created! Redirecting…');
+            setTimeout(() => { window.location.href = '/dashboard/'; }, 600);
+
+        } catch (err) {
+            showMsg('register-alert', 'error', 'Network error. Is the server running?');
+        }
+    }
+
+    // already logged in? go to dashboard
+    if (localStorage.getItem('access_token')) {
+        window.location.href = '/dashboard/';
+    }
+
+    // press enter to submit
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            const loginVisible = document.getElementById('tab-login').style.display !== 'none';
+            if (loginVisible) login();
+            else register();
+        }
+    });
+</script>
+
+</body>
+</html>
